@@ -77,7 +77,8 @@
         <option value="alarme">Alarme</option>
         <option value="sirene">Sirène</option>
         <option value="melodie">Mélodie</option>
-        <option value="hasard">Au hasard</option>
+        <optgroup label="Sons perso" id="customGroup"></optgroup>
+        <option value="hasard">Au hasard (tous les sons)</option>
       </select></div>
     <div class="row"><label>Je participe aussi (mon appareil peut sonner)</label><input id="hostPlays" type="checkbox" checked></div>
     <div class="row"><label>Révéler qui a sonné</label><input id="reveal" type="checkbox"></div>
@@ -111,7 +112,7 @@ const show = id => ["home","host","player"].forEach(s => $(s).classList.toggle("
 // ---------- SON (Web Audio, aucun fichier nécessaire) ----------
 let actx = null;
 function unlockAudio() {
-  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); setTimeout(preloadCustom, 0); }
   if (actx.state === "suspended") actx.resume();
   const b = actx.createBuffer(1, 1, 22050), s = actx.createBufferSource();
   s.buffer = b; s.connect(actx.destination); s.start(0);
@@ -129,9 +130,66 @@ function tone(freq, start, dur, type = "square", freqEnd = null, vol = 0.5) {
   o.start(start); o.stop(start + dur + 0.05);
 }
 const SOUNDS = ["bip", "alarme", "sirene", "melodie"];
+
+// ---------- SONS PERSO (dossier sons/ du dépôt GitHub) ----------
+const AUDIO_EXT = /\.(mp3|wav|ogg|m4a|aac|webm)$/i;
+const FALLBACK_REPO = "RafaelMMIX/qui_sonne";
+let customSounds = [];           // [{ name, file }]
+const buffers = {};              // fichier -> AudioBuffer décodé
+
+function repoFromUrl() {
+  if (location.hostname.endsWith(".github.io")) {
+    const owner = location.hostname.split(".")[0];
+    const repo = location.pathname.split("/")[1] || owner + ".github.io";
+    return owner + "/" + repo;
+  }
+  return FALLBACK_REPO;
+}
+function prettyName(file) { return file.replace(AUDIO_EXT, "").replace(/[_-]+/g, " "); }
+
+async function loadCustomSounds() {
+  let files = [];
+  try { // 1) liste automatique du dossier sons/ via l'API GitHub
+    const r = await fetch(`https://api.github.com/repos/${repoFromUrl()}/contents/sons`);
+    if (!r.ok) throw 0;
+    files = (await r.json()).filter(f => f.type === "file" && AUDIO_EXT.test(f.name)).map(f => f.name);
+  } catch (e) {
+    try { // 2) secours : liste écrite à la main dans sons/sons.json
+      const r = await fetch("sons/sons.json");
+      if (r.ok) files = (await r.json()).filter(f => AUDIO_EXT.test(f));
+    } catch (e2) {}
+  }
+  customSounds = files.map(f => ({ name: prettyName(f), file: f }));
+  const group = $("customGroup");
+  group.innerHTML = customSounds.map(s => `<option value="file:${s.file}">${s.name.replace(/[<>&]/g, "")}</option>`).join("");
+  group.label = customSounds.length ? "Sons perso" : "Sons perso (aucun)";
+  preloadCustom();
+}
+async function getBuffer(file) {
+  if (buffers[file]) return buffers[file];
+  const r = await fetch("sons/" + encodeURIComponent(file));
+  const data = await r.arrayBuffer();
+  buffers[file] = await actx.decodeAudioData(data);
+  return buffers[file];
+}
+function preloadCustom() { if (actx) customSounds.forEach(s => getBuffer(s.file).catch(() => {})); }
+function allSoundKeys() { return [...SOUNDS, ...customSounds.map(s => "file:" + s.file)]; }
+function randomSound() { const k = allSoundKeys(); return k[Math.floor(Math.random() * k.length)]; }
+
+async function playFile(file) {
+  try {
+    const buf = await getBuffer(file);
+    const src = actx.createBufferSource(), g = actx.createGain();
+    g.gain.value = 1;
+    src.buffer = buf; src.connect(g).connect(actx.destination); src.start();
+  } catch (e) { playSound("bip"); return; }
+  flash();
+}
+
 function playSound(kind) {
   if (!actx) return;
   if (actx.state === "suspended") actx.resume();
+  if (kind.startsWith("file:")) return playFile(kind.slice(5));
   const t = actx.currentTime + 0.05;
   if (kind === "bip") for (let i = 0; i < 4; i++) tone(1000, t + i * 0.25, 0.15);
   else if (kind === "alarme") for (let i = 0; i < 8; i++) tone(i % 2 ? 650 : 950, t + i * 0.18, 0.17, "sawtooth", null, 0.35);
@@ -204,7 +262,7 @@ function ring() {
     const chosen = choices[Math.floor(Math.random() * choices.length)];
     lastChosen = chosen;
     let kind = $("sound").value;
-    if (kind === "hasard") kind = SOUNDS[Math.floor(Math.random() * SOUNDS.length)];
+    if (kind === "hasard") kind = randomSound();
     if (chosen === "HOST") playSound(kind);
     else players.get(chosen)?.conn.send({ t: "ring", sound: kind });
     const who = chosen === "HOST" ? hostName : players.get(chosen)?.name;
@@ -272,7 +330,9 @@ $("btnJoin").onclick = joinRoom;
 $("joinCode").addEventListener("keydown", e => { if (e.key === "Enter") joinRoom(); });
 $("btnStart").onclick = start;
 $("btnStop").onclick = stop;
-$("btnTest").onclick = $("btnTest2").onclick = () => { unlockAudio(); playSound(SOUNDS[Math.floor(Math.random() * SOUNDS.length)]); };
+$("btnTest").onclick = () => { unlockAudio(); const k = $("sound").value; playSound(k === "hasard" ? randomSound() : k); };
+$("btnTest2").onclick = () => { unlockAudio(); playSound(randomSound()); };
+loadCustomSounds();
 
 const urlCode = new URLSearchParams(location.search).get("salle");
 if (urlCode) { $("joinCode").value = urlCode.toUpperCase(); $("name").focus(); }
