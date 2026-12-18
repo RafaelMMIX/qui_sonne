@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Qui sonne ? 🔔</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  :root { --bg:#0f0f1a; --card:#1b1b2e; --acc:#ffcc00; --txt:#f2f2f7; --mut:#8a8aa3; --red:#ff4d6d; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--txt);
+         min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; transition:background .1s; }
+  .card { background:var(--card); border-radius:20px; padding:28px; width:100%; max-width:440px; text-align:center;
+          box-shadow:0 10px 40px rgba(0,0,0,.4); }
+  h1 { font-size:2.2rem; margin-bottom:6px; }
+  h2 { font-size:1.3rem; margin-bottom:14px; }
+  p.sub { color:var(--mut); margin-bottom:22px; }
+  input, select { width:100%; padding:14px; border-radius:12px; border:2px solid #2c2c45; background:#12121f;
+                  color:var(--txt); font-size:1.05rem; margin-bottom:12px; text-align:center; }
+  input:focus, select:focus { outline:none; border-color:var(--acc); }
+  button { width:100%; padding:15px; border:none; border-radius:12px; font-size:1.1rem; font-weight:700;
+           cursor:pointer; margin-bottom:10px; background:var(--acc); color:#111; transition:transform .1s, opacity .2s; }
+  button:active { transform:scale(.97); }
+  button.sec { background:#2c2c45; color:var(--txt); }
+  button.stop { background:var(--red); color:#fff; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .or { color:var(--mut); margin:8px 0 14px; }
+  .code { font-size:3rem; font-weight:900; letter-spacing:.3em; color:var(--acc); margin:4px 0 10px; }
+  #qr { display:flex; justify-content:center; margin:10px 0 14px; }
+  #qr img, #qr canvas { background:#fff; padding:8px; border-radius:10px; }
+  .players { list-style:none; margin:10px 0 18px; text-align:left; max-height:180px; overflow:auto; }
+  .players li { padding:9px 12px; background:#12121f; border-radius:10px; margin-bottom:6px; }
+  .row { display:flex; gap:10px; align-items:center; margin-bottom:12px; text-align:left; }
+  .row label { flex:1; color:var(--mut); font-size:.95rem; }
+  .row input, .row select { width:auto; flex:1; margin:0; padding:10px; }
+  .row input[type=checkbox] { flex:0; width:22px; height:22px; accent-color:var(--acc); }
+  .big { font-size:4rem; margin:20px 0; }
+  .count { font-size:1.4rem; color:var(--acc); font-weight:700; min-height:1.6em; margin-bottom:10px; }
+  .msg { color:var(--mut); min-height:1.4em; margin-top:6px; }
+  .err { color:var(--red); }
+  .hidden { display:none !important; }
+  body.ring { background:var(--acc) !important; }
+  body.ring .card { background:#fff; color:#111; }
+  .reveal { font-size:1.2rem; font-weight:700; min-height:1.5em; margin:6px 0 12px; }
+  a { color:var(--acc); }
+</style>
+</head>
+<body>
+<div class="card">
+
+  <!-- ACCUEIL -->
+  <section id="home">
+    <h1>🔔 Qui sonne ?</h1>
+    <p class="sub">Toutes les X secondes, un téléphone au hasard se met à sonner.</p>
+    <input id="name" maxlength="16" placeholder="Ton pseudo">
+    <button id="btnCreate">Créer une salle</button>
+    <div class="or">— ou —</div>
+    <input id="joinCode" maxlength="4" placeholder="CODE" style="text-transform:uppercase;letter-spacing:.3em">
+    <button id="btnJoin" class="sec">Rejoindre</button>
+    <div id="homeMsg" class="msg"></div>
+  </section>
+
+  <!-- HÔTE -->
+  <section id="host" class="hidden">
+    <h2>Ta salle</h2>
+    <div class="code" id="hostCode">----</div>
+    <div id="qr"></div>
+    <p class="sub" style="margin-bottom:10px">Scannez ou entrez le code pour rejoindre</p>
+    <ul class="players" id="hostPlayers"></ul>
+
+    <div class="row"><label>Intervalle (secondes)</label><input id="interval" type="number" min="2" max="600" value="10"></div>
+    <div class="row"><label>Intervalle aléatoire (± 50 %)</label><input id="jitter" type="checkbox"></div>
+    <div class="row"><label>Son</label>
+      <select id="sound">
+        <option value="bip">Bip bip</option>
+        <option value="alarme">Alarme</option>
+        <option value="sirene">Sirène</option>
+        <option value="melodie">Mélodie</option>
+        <option value="hasard">Au hasard</option>
+      </select></div>
+    <div class="row"><label>Je participe aussi (mon appareil peut sonner)</label><input id="hostPlays" type="checkbox" checked></div>
+    <div class="row"><label>Révéler qui a sonné</label><input id="reveal" type="checkbox"></div>
+
+    <div class="count" id="hostCount"></div>
+    <div class="reveal" id="hostReveal"></div>
+    <button id="btnStart">▶ Lancer</button>
+    <button id="btnStop" class="stop hidden">⏹ Arrêter</button>
+    <button id="btnTest" class="sec">🔊 Tester le son</button>
+  </section>
+
+  <!-- JOUEUR -->
+  <section id="player" class="hidden">
+    <h2 id="plTitle">Salle ----</h2>
+    <div class="big" id="plIcon">🤫</div>
+    <div class="count" id="plCount"></div>
+    <div class="reveal" id="plReveal"></div>
+    <p class="sub" id="plStatus">En attente du lancement…</p>
+    <ul class="players" id="plPlayers"></ul>
+    <button id="btnTest2" class="sec">🔊 Tester le son</button>
+    <p class="msg">Garde cette page ouverte et le volume monté.</p>
+  </section>
+
+</div>
+
+<script>
+const PREFIX = "rflh-quisonne-";
+const $ = id => document.getElementById(id);
+const show = id => ["home","host","player"].forEach(s => $(s).classList.toggle("hidden", s !== id));
+
+// ---------- SON (Web Audio, aucun fichier nécessaire) ----------
+let actx = null;
+function unlockAudio() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === "suspended") actx.resume();
+  const b = actx.createBuffer(1, 1, 22050), s = actx.createBufferSource();
+  s.buffer = b; s.connect(actx.destination); s.start(0);
+}
+function tone(freq, start, dur, type = "square", freqEnd = null, vol = 0.5) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, start);
+  if (freqEnd) o.frequency.linearRampToValueAtTime(freqEnd, start + dur);
+  g.gain.setValueAtTime(0.0001, start);
+  g.gain.exponentialRampToValueAtTime(vol, start + 0.02);
+  g.gain.setValueAtTime(vol, start + dur - 0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  o.connect(g).connect(actx.destination);
+  o.start(start); o.stop(start + dur + 0.05);
+}
+const SOUNDS = ["bip", "alarme", "sirene", "melodie"];
+function playSound(kind) {
+  if (!actx) return;
+  if (actx.state === "suspended") actx.resume();
+  const t = actx.currentTime + 0.05;
+  if (kind === "bip") for (let i = 0; i < 4; i++) tone(1000, t + i * 0.25, 0.15);
+  else if (kind === "alarme") for (let i = 0; i < 8; i++) tone(i % 2 ? 650 : 950, t + i * 0.18, 0.17, "sawtooth", null, 0.35);
+  else if (kind === "sirene") { tone(450, t, 0.8, "sine", 1300, 0.6); tone(1300, t + 0.8, 0.8, "sine", 450, 0.6); }
+  else if (kind === "melodie") [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, t + i * 0.16, 0.15, "triangle", null, 0.6));
+  flash();
+}
+function flash() {
+  document.body.classList.add("ring");
+  if (navigator.vibrate) navigator.vibrate([300, 100, 300, 100, 300]);
+  const icon = $("plIcon"); if (icon) icon.textContent = "🔔";
+  setTimeout(() => { document.body.classList.remove("ring"); if (icon) icon.textContent = "🤫"; }, 1500);
+}
+async function keepAwake() { try { await navigator.wakeLock?.request("screen"); } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepAwake(); });
+
+function getName() { return ($("name").value.trim() || "Joueur" + Math.floor(Math.random() * 100)).slice(0, 16); }
+function randomCode() { const L = "ABCDEFGHJKLMNPQRSTUVWXYZ"; return Array.from({length: 4}, () => L[Math.floor(Math.random() * L.length)]).join(""); }
+function renderList(el, names) { el.innerHTML = names.map(n => `<li>👤 ${n.replace(/[<>&]/g, "")}</li>`).join(""); }
+
+// ---------- HÔTE ----------
+let peer, players = new Map(), hostName, timer = null, countTimer = null, nextAt = 0, lastChosen = null;
+
+function createRoom(tries = 0) {
+  unlockAudio(); keepAwake();
+  hostName = getName();
+  const code = randomCode();
+  $("homeMsg").textContent = "Création de la salle…";
+  peer = new Peer(PREFIX + code);
+  peer.on("open", () => {
+    show("host");
+    $("hostCode").textContent = code;
+    const url = location.origin + location.pathname + "?salle=" + code;
+    try { new QRCode($("qr"), { text: url, width: 150, height: 150 }); } catch (e) {}
+    refreshPlayers();
+  });
+  peer.on("error", err => {
+    if (err.type === "unavailable-id" && tries < 5) { peer.destroy(); createRoom(tries + 1); }
+    else $("homeMsg").innerHTML = `<span class="err">Erreur : ${err.type}</span>`;
+  });
+  peer.on("connection", conn => {
+    conn.on("data", d => {
+      if (d.t === "hello") { players.set(conn.peer, { name: String(d.name).slice(0, 16), conn }); refreshPlayers(); sendState(conn); }
+    });
+    conn.on("close", () => { players.delete(conn.peer); refreshPlayers(); });
+    conn.on("error", () => { players.delete(conn.peer); refreshPlayers(); });
+  });
+  peer.on("disconnected", () => peer.reconnect());
+}
+function allNames() { return [hostName + " (hôte)", ...[...players.values()].map(p => p.name)]; }
+function broadcast(msg) { players.forEach(p => { if (p.conn.open) p.conn.send(msg); }); }
+function refreshPlayers() { renderList($("hostPlayers"), allNames()); broadcast({ t: "players", list: allNames() }); }
+function sendState(conn) { conn.send({ t: "players", list: allNames() }); conn.send({ t: "state", running: !!timer, left: timer ? nextAt - Date.now() : 0 }); }
+
+function nextDelay() {
+  const base = Math.max(2, +$("interval").value || 10) * 1000;
+  return $("jitter").checked ? base * (0.5 + Math.random()) : base;
+}
+function schedule() {
+  const d = nextDelay();
+  nextAt = Date.now() + d;
+  broadcast({ t: "state", running: true, left: d });
+  timer = setTimeout(ring, d);
+}
+function ring() {
+  const pool = [...players.keys()];
+  if ($("hostPlays").checked) pool.push("HOST");
+  if (pool.length) {
+    let choices = pool.length > 1 ? pool.filter(p => p !== lastChosen) : pool;
+    const chosen = choices[Math.floor(Math.random() * choices.length)];
+    lastChosen = chosen;
+    let kind = $("sound").value;
+    if (kind === "hasard") kind = SOUNDS[Math.floor(Math.random() * SOUNDS.length)];
+    if (chosen === "HOST") playSound(kind);
+    else players.get(chosen)?.conn.send({ t: "ring", sound: kind });
+    const who = chosen === "HOST" ? hostName : players.get(chosen)?.name;
+    if ($("reveal").checked) { $("hostReveal").textContent = "🔔 " + who; broadcast({ t: "reveal", name: who }); }
+    else $("hostReveal").textContent = "";
+  }
+  schedule();
+}
+function start() {
+  unlockAudio();
+  $("btnStart").classList.add("hidden"); $("btnStop").classList.remove("hidden");
+  schedule();
+  countTimer = setInterval(() => {
+    $("hostCount").textContent = "Prochaine sonnerie dans " + Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + " s";
+  }, 200);
+}
+function stop() {
+  clearTimeout(timer); clearInterval(countTimer); timer = null;
+  $("hostCount").textContent = ""; $("hostReveal").textContent = "";
+  $("btnStop").classList.add("hidden"); $("btnStart").classList.remove("hidden");
+  broadcast({ t: "state", running: false });
+}
+
+// ---------- JOUEUR ----------
+let plTimer = null, plNext = 0;
+function joinRoom() {
+  const code = $("joinCode").value.trim().toUpperCase();
+  if (code.length !== 4) { $("homeMsg").innerHTML = '<span class="err">Le code fait 4 lettres</span>'; return; }
+  unlockAudio(); keepAwake();
+  const name = getName();
+  $("homeMsg").textContent = "Connexion…";
+  peer = new Peer();
+  peer.on("open", () => {
+    const conn = peer.connect(PREFIX + code, { reliable: true });
+    conn.on("open", () => {
+      conn.send({ t: "hello", name });
+      show("player"); $("plTitle").textContent = "Salle " + code;
+    });
+    conn.on("data", d => {
+      if (d.t === "players") renderList($("plPlayers"), d.list);
+      else if (d.t === "ring") playSound(d.sound);
+      else if (d.t === "reveal") { $("plReveal").textContent = "🔔 " + d.name; }
+      else if (d.t === "state") {
+        clearInterval(plTimer);
+        if (d.running) {
+          $("plStatus").textContent = "La partie est lancée !";
+          plNext = Date.now() + d.left;
+          plTimer = setInterval(() => $("plCount").textContent = "Prochaine sonnerie dans " + Math.max(0, Math.ceil((plNext - Date.now()) / 1000)) + " s", 200);
+        } else { $("plStatus").textContent = "En attente du lancement…"; $("plCount").textContent = ""; $("plReveal").textContent = ""; }
+      }
+    });
+    conn.on("close", () => { clearInterval(plTimer); $("plStatus").innerHTML = '<span class="err">L\'hôte a fermé la salle.</span>'; $("plCount").textContent = ""; });
+  });
+  peer.on("error", err => {
+    $("homeMsg").innerHTML = err.type === "peer-unavailable"
+      ? '<span class="err">Salle introuvable. Vérifie le code.</span>'
+      : `<span class="err">Erreur : ${err.type}</span>`;
+    show("home");
+  });
+}
+
+// ---------- BOUTONS ----------
+$("btnCreate").onclick = () => createRoom();
+$("btnJoin").onclick = joinRoom;
+$("joinCode").addEventListener("keydown", e => { if (e.key === "Enter") joinRoom(); });
+$("btnStart").onclick = start;
+$("btnStop").onclick = stop;
+$("btnTest").onclick = $("btnTest2").onclick = () => { unlockAudio(); playSound(SOUNDS[Math.floor(Math.random() * SOUNDS.length)]); };
+
+const urlCode = new URLSearchParams(location.search).get("salle");
+if (urlCode) { $("joinCode").value = urlCode.toUpperCase(); $("name").focus(); }
+</script>
+</body>
+</html>
